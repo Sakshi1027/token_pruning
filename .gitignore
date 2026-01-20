@@ -1,0 +1,23 @@
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.env/
+
+# Jupyter Notebook artifacts
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# Binary data files (Training artifacts)
+*.pkl
+*.pth
+!pruner_ckpt/pruner.pth
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
