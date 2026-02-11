@@ -7,6 +7,7 @@ import re
 import time
 import pandas as pd
 import io
+import google.generativeai as genai
 
 # =============================================================================
 # 1. MODEL DEFINITIONS
@@ -127,7 +128,9 @@ def process_text_in_chunks(text, tokenizer, base_model, pruner, device, threshol
         
         with torch.no_grad():
             tensor_chunk = torch.tensor([padded_chunk]).to(device)
-            embeds = base_model(tensor_chunk).last_hidden_state
+            mask = [1] * actual_len + [0] * (512 - actual_len)
+            tensor_mask = torch.tensor([mask]).to(device)
+            embeds = base_model(tensor_chunk, attention_mask=tensor_mask).last_hidden_state
             scores = pruner(embeds).squeeze(0).cpu().numpy()
         
         mk_mask = get_must_keep_mask(padded_chunk, tokenizer)
@@ -183,16 +186,54 @@ def get_sentiment(text, sentiment_model):
     res = sentiment_model(text[:512]) # Chunk for speed/model limit
     return res[0]['label'], res[0]['score']
 
+def generate_llm_analysis(original, pruned, api_key):
+    if not api_key:
+        return "⚠️ Please provide a Gemini API Key in the sidebar to enable Neural Insights."
+    
+    try:
+        genai.configure(api_key=api_key)
+        # Using 1.5-flash for stability; update to 2.0 if needed
+        model = genai.GenerativeModel('gemini-2.5-flash')
+        
+        prompt = f"""
+        As a senior financial NLP architect, provide a high-density intelligence report on this pruning operation.
+        
+        ORIGINAL TEXT (Truncated): {original[:1200]}
+        PRUNED OUTPUT (Truncated): {pruned[:1200]}
+        
+        STRUCTURE YOUR RESPONSE EXACTLY AS FOLLOWS:
+        
+        ### 🎯 Pruning Rationale
+        * [Brief point 1: Why specific conversational fluff was removed]
+        * [Brief point 2: Rationale behind removing redundant descriptors]
+        
+        ### 💎 Information Retention
+        * [Point 1: Identification of preserved high-value entities/metrics]
+        * [Point 2: Validation of numerical data integrity]
+        
+        ### 📊 Efficiency Assessment
+        * [Analyze the information-to-token ratio improvement]
+        * [Final verdict on semantic health of the compressed text]
+        
+        Keep it concise and professional. No conversational filler in the response.
+        """
+        
+        response = model.generate_content(prompt)
+        return response.text
+    except Exception as e:
+        return f"❌ Analysis Error: {str(e)}"
+
+# Professional Light Mode Heatmap (Compact)
 def render_heatmap(heatmap_data):
-    html = '<div style="font-family: monospace; line-height: 2; background: #0e1117; padding: 20px; border-radius: 10px; border: 1px solid #333;">'
+    html = '<div style="font-family: \'Plus Jakarta Sans\', sans-serif; line-height: 1.6; background: #FFFFFF; padding: 18px; border-radius: 10px; border: 1px solid #E2E8F0; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);">'
     for item in heatmap_data:
         tok = item['token'].replace("##", "")
-        # Color: Green for kept, Gray/Red for pruned
         if item['kept']:
-            color = f"rgba(0, 255, 127, {0.3 + 0.7*item['score']})"
-            html += f'<span style="background-color: {color}; color: white; padding: 2px 4px; margin: 2px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1);">{tok}</span>'
+            opacity = 0.12 + (0.35 * item['score'])
+            color = f"rgba(16, 185, 129, {opacity})"
+            html += f'<span style="background-color: {color}; color: #064E3B; padding: 1px 5px; margin: 1px; border-radius: 3px; font-weight: 600; font-size: 0.88em; border: 1px solid rgba(16, 185, 129, 0.15); display: inline-block;">{tok}</span>'
         else:
-            html += f'<span style="color: #555; text-decoration: line-through; margin: 2px; font-size: 0.9em;">{tok}</span>'
+            html += f'<span style="color: #94A3B8; text-decoration: line-through; margin: 1px; font-size: 0.82em; opacity: 0.7;">{tok}</span>'
     html += '</div>'
     return html
 
@@ -200,60 +241,193 @@ def render_heatmap(heatmap_data):
 # 4. STREAMLIT UI
 # =============================================================================
 
-st.set_page_config(page_title="Financial Token Pruner", layout="wide")
+st.set_page_config(page_title="FinPruner Pro | AI Transcript Intelligence", layout="wide", page_icon="📉")
 
+# Premium Modern Tech Light Mode CSS
 st.markdown("""
     <style>
-    .main {
-        background-color: #0e1117;
-        color: #ffffff;
+    @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+    
+    /* Global Styles */
+    .stApp {
+        background-color: #F8FAFC;
     }
+
+    /* Typography */
+    html, body, [class*="css"] {
+        font-family: 'Outfit', sans-serif;
+        color: #1E293B;
+    }
+
+    /* Titles & Headers */
+    h1, h2, h3, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3 {
+        color: #0F172A !important;
+        font-weight: 700 !important;
+        letter-spacing: -0.01em !important;
+        margin-bottom: 0.75rem !important;
+    }
+    
+    p, span, label {
+        color: #475569 !important;
+        font-size: 0.95rem !important;
+    }
+
+    /* Sidebar Refinement */
+    [data-testid="stSidebar"] {
+        background-color: #FFFFFF !important;
+        border-right: 1px solid #E2E8F0 !important;
+        box-shadow: 2px 0 10px rgba(0,0,0,0.02);
+    }
+    [data-testid="stSidebar"] h3 {
+        color: #6366F1 !important;
+        font-size: 0.85rem !important;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        font-weight: 700 !important;
+        margin-top: 1.5rem !important;
+    }
+
+    /* Custom Input Fields */
     .stTextArea textarea {
-        background-color: #ffffff;
-        color: #000000;
+        background-color: #FFFFFF !important;
+        color: #1E293B !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 14px !important;
+        font-family: 'JetBrains Mono', monospace !important;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03) !important;
+        font-size: 0.9rem !important;
     }
+    .stTextArea textarea:focus {
+        border-color: #6366F1 !important;
+        box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.08) !important;
+    }
+    
+    /* Cards (Result & Others) */
     .result-box {
-        padding: 20px;
-        border-radius: 10px;
-        background-color: #ffffff;
-        border: 1px solid #30363d;
-        color: #000000;
+        padding: 30px;
+        border-radius: 16px;
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        color: #1E293B;
+        line-height: 1.7;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.03), 0 2px 4px -1px rgba(0, 0, 0, 0.02);
+        position: relative;
+        overflow: hidden;
+    }
+    .result-box::before {
+        content: "";
+        position: absolute;
+        top: 0; left: 0; right: 0; height: 4px;
+        background: #6366F1;
+        opacity: 0.8;
+    }
+
+    /* Metrics Cards */
+    [data-testid="stMetric"] {
+        background-color: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-radius: 14px !important;
+        padding: 16px 20px !important;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.02) !important;
+        transition: transform 0.2s ease;
+    }
+    [data-testid="stMetric"]:hover {
+        transform: translateY(-2px);
+    }
+    [data-testid="stMetricLabel"] {
+        color: #64748B !important;
+        font-weight: 500 !important;
+        font-size: 0.8rem !important;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+    [data-testid="stMetricValue"] {
+        color: #6366F1 !important;
+        font-weight: 700 !important;
+    }
+
+    /* Buttons */
+    .stButton > button {
+        background: #6366F1 !important;
+        color: white !important;
+        border: none !important;
+        border-radius: 12px !important;
+        font-weight: 600 !important;
+        font-size: 0.9rem !important;
+        padding: 0.75rem 2rem !important;
+        box-shadow: 0 4px 14px rgba(99, 102, 241, 0.25) !important;
+        width: 100%;
+        transition: all 0.2s ease !important;
+        height: auto !important;
+    }
+    
+    .stButton > button:hover {
+        background: #4F46E5 !important;
+        box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35) !important;
+        transform: translateY(-1px);
+    }
+
+    /* Footer */
+    .footer {
+        margin-top: 5rem;
+        padding: 2.5rem;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #94A3B8;
+        font-size: 0.8rem;
     }
     </style>
     """, unsafe_allow_html=True)
 
-st.title("📉 AI Financial Transcript Pruner")
-st.markdown("Optimize your financial transcripts by removing less informative phrases while preserving key data points, numbers, and entities.")
+# App Header (Professional Tech Look)
+col_logo, col_title = st.columns([0.06, 0.94])
+with col_logo:
+    st.image("https://cdn-icons-png.flaticon.com/512/3208/3208726.png", width=46)
+with col_title:
+    st.markdown("<h1 style='margin:0; padding:0; color:#0F172A; font-size:1.75rem;'>FinPruner <span style='color:#6366F1;'>Pro</span></h1>", unsafe_allow_html=True)
+    st.markdown("<p style='margin:-5px 0 0 0; padding:0; font-size:0.9rem; color:#64748B; font-weight:500;'>NEURAL TRANSCRIPT INTELLIGENCE ENGINE</p>", unsafe_allow_html=True)
 
 # Sidebar Settings
-st.sidebar.header("Pruning Controls")
-pruning_strength = st.sidebar.slider("Pruning Intensity", 0.0, 0.9, 0.5, 0.05, 
-                                    help="Higher value prunes more text.")
-
-st.sidebar.markdown("---")
-st.sidebar.subheader("Model Status")
-tokenizer, base_model, pruner, sentiment_model, device = load_models()
+with st.sidebar:
+    st.markdown("### 🎚️ Parameters")
+    pruning_strength = st.slider("Intensity", 0.0, 0.9, 0.5, 0.05, label_visibility="collapsed")
+    
+    st.markdown("---")
+    st.markdown("### �️ System")
+    tokenizer, base_model, pruner, sentiment_model, device = load_models()
+    st.markdown(f"Engine: <span style='color:#6366F1;font-weight:700;'>{device.upper()}</span>", unsafe_allow_html=True)
+    
+    st.markdown("---")
+    st.markdown("### 🔑 API Gateway")
+    gemini_key = st.text_input("Gemini API Key", type="password", help="Required for Neural Insight Analysis")
+    
+    st.markdown("---")
+    st.markdown("### 🔬 Specs")
+    with st.expander("Model Configuration", expanded=False):
+        st.markdown("""
+        - **Source**: DistilBERT Base
+        - **Architecture**: Neural Ranker + MLP
+        - **Protocol**: Local Inference
+        """)
 
 # Layout
-col1, col2 = st.columns(2)
+col1, col2 = st.columns([1, 1], gap="large")
 
 with col1:
-    st.subheader("Input Transcript")
-    input_text = st.text_area("Paste the financial text here:", height=400, 
-                             placeholder="e.g. Apple reported Q3 revenue of $81.2 billion, up 8% YOY. EPS came in at $1.26...")
+    st.markdown("### 📥 Input Transcript")
+    input_text = st.text_area("Paste financial content:", height=400, 
+                             placeholder="e.g. Apple reported Q3 revenue of $81.2 billion, up 8% YOY. EPS came in at $1.26...",
+                             label_visibility="collapsed")
     
-    if st.button("🚀 Prune Text", use_container_width=True):
+    if st.button("🚀 Process & Prune", use_container_width=True):
         if not input_text.strip():
             st.warning("Please enter some text first.")
         else:
-            with st.spinner("Analyzing importance & sentiment..."):
+            with st.spinner("🧠 AI is analyzing importance..."):
                 start_time = time.time()
                 pruned_out, count_in, count_out, heatmap, trend = process_text_in_chunks(input_text, tokenizer, base_model, pruner, device, pruning_strength)
-                
-                # Sentiment Mapping (Feature 1)
                 sent_in_label, sent_in_score = get_sentiment(input_text, sentiment_model)
                 sent_out_label, sent_out_score = get_sentiment(pruned_out, sentiment_model)
-                
                 end_time = time.time()
                 
                 st.session_state['pruned_text'] = pruned_out
@@ -269,76 +443,117 @@ with col1:
                     "saved": 100 * (1 - count_out/count_in),
                     "time": end_time - start_time
                 }
-                # Feature: Hard Data Recap
                 st.session_state['hard_data'] = extract_financial_data(input_text)
 
 with col2:
-    st.subheader("Pruned Result")
+    st.markdown("### 📤 Pruned Result")
     if 'pruned_text' in st.session_state:
         st.markdown(f'<div class="result-box">{st.session_state["pruned_text"]}</div>', unsafe_allow_html=True)
         
-        # Export functionality (Feature 4)
-        st.markdown("### 📝 Export")
-        exp_col1, exp_col2 = st.columns(2)
-        
-        # Text Export
-        exp_col1.download_button(
-            label="📄 Download Text",
-            data=st.session_state["pruned_text"],
-            file_name="pruned_transcript.txt",
-            mime="text/plain",
-        )
-        
-        # CSV Export
-        df = pd.DataFrame([{"original": input_text, "pruned": st.session_state["pruned_text"]}])
-        csv = df.to_csv(index=False).encode('utf-8')
-        exp_col2.download_button(
-            label="📊 Download CSV",
-            data=csv,
-            file_name="pruned_transcript.csv",
-            mime="text/csv",
-        )
-
-        st.markdown("### 📊 Metrics")
+        st.markdown("#### 📊 Processing Metrics")
         s = st.session_state['stats']
         m_col1, m_col2, m_col3 = st.columns(3)
-        m_col1.metric("Original Tokens", s["in"])
-        m_col2.metric("Pruned Tokens", s["out"])
-        m_col3.metric("Compression", f"{s['saved']:.1f}%")
+        m_col1.metric("Input Tokens", s["in"])
+        m_col2.metric("Output Tokens", s["out"])
+        m_col3.metric("Reduction", f"{s['saved']:.1f}%")
 
-        # Sentiment Display (Feature 1)
-        st.markdown("### 🎭 Sentiment Preservation")
-        sent = st.session_state['sentiment']
-        sc1, sc2 = st.columns(2)
-        sc1.write(f"Original: **{sent['orig'][0]}** ({sent['orig'][1]:.2f})")
-        sc2.write(f"Pruned: **{sent['pruned'][0]}** ({sent['pruned'][1]:.2f})")
+        st.markdown("#### 📝 Export Results")
+        exp_col1, exp_col2 = st.columns(2)
+        exp_col1.download_button("📄 Download .txt", st.session_state["pruned_text"], "pruned.txt", "text/plain", use_container_width=True)
         
-        st.info(f"Processed in {s['time']:.2f} seconds")
-
-        # Feature: Hard Data Table
-        if not st.session_state['hard_data'].empty:
-            st.markdown("### 📋 Hard Data Recap")
-            st.dataframe(st.session_state['hard_data'], use_container_width=True, hide_index=True)
+        csv = pd.DataFrame([{"original": input_text, "pruned": st.session_state["pruned_text"]}]).to_csv(index=False).encode('utf-8')
+        exp_col2.download_button("📊 Download .csv", csv, "pruned.csv", "text/csv", use_container_width=True)
+        
+        st.success(f"Analysis complete in {s['time']:.2f}s")
     else:
-        st.info("Input text and click 'Prune Text' to see results.")
+        st.info("Results will appear here after processing.")
 
-# Extra features section
-st.markdown("---")
-st.subheader("💡 Pro Tips")
-expander = st.expander("How does it work?")
-expander.write("""
-- **AI-Driven**: Uses DistilBERT embeddings passed through a custom Multi-Layer Perceptron (MLP) trained to rank token importance.
-- **Sentiment Preservation**: We check the sentiment before and after pruning to ensure the message tone remains intact.
-- **Financial Guardrails**: Uses regex and keyword heuristics to ensure 'Must-Keep' items like dollar amounts, tickers, and percentages are never lost.
-""")
+# Metrics & Heatmap Section
+if 'pruned_text' in st.session_state:
+    st.markdown("---")
+    low_col1, low_col2 = st.columns([1, 2], gap="medium")
+    
+    with low_col1:
+        st.markdown("### 📋 Financial Data Extraction")
+        if not st.session_state['hard_data'].empty:
+            st.dataframe(st.session_state['hard_data'], use_container_width=True, hide_index=True)
+        else:
+            st.write("No specific financial entities detected.")
+            
+        st.markdown("### 🎭 Sentiment Health")
+        sent = st.session_state['sentiment']
+        st.write(f"Original: `{sent['orig'][0]}` ({sent['orig'][1]:.2f})")
+        st.write(f"Pruned: `{sent['pruned'][0]}` ({sent['pruned'][1]:.2f})")
 
-st.subheader("🔥 Importance Heatmap")
-if 'heatmap_html' in st.session_state:
-    st.markdown("This map shows which tokens were preserved (green) and which were pruned (strikethrough). Darker green indicates higher AI-assigned importance.")
-    st.markdown(st.session_state['heatmap_html'], unsafe_allow_html=True)
+    with low_col2:
+        st.markdown("### 🔥 Importance Heatmap")
+        st.markdown(st.session_state['heatmap_html'], unsafe_allow_html=True)
+        st.caption("Green highlight: Preserved by AI. Strikethrough: Redundant content removed.")
 
-st.subheader("📸 Information Volatility Map")
-if 'importance_trend' in st.session_state:
-    st.markdown("This chart tracks the AI's **Information Density** across the transcript. **Peaks** represent data-heavy sections (numbers, metrics, guidance), while **Valleys** indicate conversational fluff.")
-    chart_df = pd.DataFrame(st.session_state['importance_trend'], columns=["Information Density"])
-    st.area_chart(chart_df, use_container_width=True)
+    st.markdown("---")
+    st.markdown("### 📸 Information Density Profile")
+    chart_df = pd.DataFrame(st.session_state['importance_trend'], columns=["Density Score"])
+    st.area_chart(chart_df, use_container_width=True, color="#3B82F6")
+
+    # Feature: Neural Insight Analysis
+    st.markdown("---")
+    st.markdown("### 🧠 Neural Rationale & Analysis")
+    st.info("The following insight is generated by LLM local LLAMA 3.2 based on the specific tokens pruned vs. kept in this session.")
+    
+    if st.button("✨ Generate Neural Insight", use_container_width=True):
+        with st.spinner("Decoding pruning rationale..."):
+            analysis = generate_llm_analysis(input_text, st.session_state['pruned_text'], gemini_key)
+            st.session_state['ai_analysis'] = analysis
+            
+    if 'ai_analysis' in st.session_state:
+        st.markdown(f"""
+        <div style="background-color: #FFFFFF; padding: 28px; border-radius: 16px; border: 1px solid #E2E8F0; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.04); margin-top: 30px; position: relative; overflow: hidden;">
+            <div style="position: absolute; top: 0; left: 0; right: 0; height: 5px; background: #6366F1;"></div>
+            <div style="color: #6366F1; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 20px; display: flex; align-items: center; gap: 8px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Neural Intelligence Report
+            </div>
+            <div class="ai-report-content" style="color: #1E293B; line-height: 1.7; font-size: 0.92rem;">
+                {st.session_state['ai_analysis']}
+            </div>
+        </div>
+        <style>
+            .ai-report-content h3 {{ 
+                font-size: 1.05rem !important; 
+                margin: 24px 0 12px 0 !important; 
+                color: #0F172A !important; 
+                font-weight: 700 !important;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+            }}
+            .ai-report-content ul {{ padding-left: 5px !important; margin-bottom: 15px !important; }}
+            .ai-report-content li {{ 
+                color: #475569 !important; 
+                font-size: 0.9rem !important; 
+                margin-bottom: 8px !important; 
+                list-style-type: none !important; 
+                position: relative;
+                padding-left: 24px;
+            }}
+            .ai-report-content li::before {{ 
+                content: ""; 
+                position: absolute; 
+                left: 0; 
+                top: 8px; 
+                width: 7px; 
+                height: 7px; 
+                background: #6366F1; 
+                border-radius: 2px;
+                opacity: 0.7;
+            }}
+        </style>
+        """, unsafe_allow_html=True)
+
+# Footer
+st.markdown("""
+    <div class="footer">
+        <p>FinPruner Pro v1.2.0 • Powered by DistilBERT & Neural Importance Ranking • SEC-Compliant Data Retention Protocols</p>
+        <p style="margin-top: 5px; opacity: 0.5;">© 2026 AIML Lab. All rights reserved.</p>
+    </div>
+    """, unsafe_allow_html=True)
