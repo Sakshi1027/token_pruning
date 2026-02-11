@@ -1,0 +1,63 @@
+Dynamic Context-Adaptive Token Pruning for Financial LLMs — Concise Project Document
+
+Problem Summary:
+- LLMs in financial analytics slow down when processing long documents such as earnings call transcripts and regulatory filings.
+- Existing dynamic token pruning methods rely on noisy attention or saliency signals and are not designed for financial text.
+- This can lead to pruning of critical tokens such as numbers, financial entities, percentages, dates, and ratio-defining values.
+- Such mistakes reduce reliability and accuracy in high-stakes financial tasks.
+
+Project Aim:
+- Develop a dynamic, context-adaptive token pruning mechanism for financial LLMs.
+- Explicitly preserve essential token types such as numbers, dates, currency amounts, and domain-specific financial entities.
+- Adjust pruning aggressiveness based on local text complexity and financial relevance.
+- Achieve faster inference on long documents while maintaining numeric and entity fidelity.
+
+Key Gaps Addressed:
+- No domain-specific token preservation in existing pruning methods.
+- Most approaches use fixed or non-adaptive pruning thresholds.
+- Attention-only or saliency-only scoring mechanisms are unreliable.
+- Lack of complexity-aware pruning methods for financial text.
+- No evaluation focused on numeric accuracy or financial entity preservation.
+
+Methodology Overview:
+1. Preprocessing:
+   - Tokenize the input and segment into meaningful units.
+   - Detect must-keep tokens: numbers, dates, monetary values, company names, tickers, financial keywords.
+
+2. Complexity Estimation:
+   - Compute numeric density, entity density, and attention entropy per segment.
+   - Generate a complexity score that controls pruning intensity.
+
+3. Hybrid Importance Scoring:
+   - Combine offline teacher saliency, runtime attention statistics, and domain-specific boosts.
+   - Produce a hybrid importance score for each token.
+
+4. Pruning Module:
+   - Implement a lightweight MLP inserted at selected transformer layers.
+   - Predict importance scores and prune tokens with low scores.
+
+5. Adaptive Pruning Policy:
+   - Adjust the number of tokens kept based on segment complexity.
+   - Must-keep tokens are always preserved.
+   - Apply pruning dynamically at multiple layers.
+
+6. Training:
+   - Train only the pruning module while freezing the base LLM.
+   - Loss includes MSE to match saliency, ranking loss to preserve order, and domain-preservation penalty.
+
+7. Inference:
+   - Dynamically prune tokens during forward pass.
+   - Shorter sequences reduce FLOPs, memory, latency, and TTFT.
+
+8. Evaluation:
+   - Accuracy (QA, summarization, classification).
+   - Numeric fidelity (value extraction error).
+   - Entity preservation (NER accuracy for financial entities).
+   - Efficiency metrics: latency, TTFT, FLOPs reduction, % tokens pruned.
+
+Deliverables:
+- Lightweight pruning module code
+- Trained checkpoints
+- Financial evaluation dataset
+- Ablation studies
+- Final project report and demo notebook
