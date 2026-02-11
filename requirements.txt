@@ -1,0 +1,6 @@
+streamlit
+torch
+transformers
+numpy
+pandas
+google-generativeai
